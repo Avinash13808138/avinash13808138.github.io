@@ -229,6 +229,18 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <a class="dropdown-item" href="./Summary_Assignment07.html">
  <span class="dropdown-text">Assignment 07 Summary</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="./epps6302_assignment08.pdf">
+ <span class="dropdown-text">Assignment 08 Instructions</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./Assignment08.html">
+ <span class="dropdown-text">Assignment 08 Solutions</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./Assignment_08_Summary.html">
+ <span class="dropdown-text">Assignment 08 Summary</span></a>
+  </li>  
     </ul>
   </li>
 </ul>
@@ -611,7 +623,7 @@ $ Ref.                               &lt;chr&gt; "Ref.", "Ref.", "[3]", "[4]", "
 3 China                  Asia      3,854,885              4,299                 
 4 Japan                  Asia      1,287,470              18,400                
 5 Switzerland            Europe    939,140                13,935                
-6 Russia                 Europe/A… 761,200                5,600                 
+6 India                  Asia      705,342                14,205                
 # ℹ abbreviated names: ¹​`Country(as recognized by the UN)`,
 #   ²​`Foreign exchange reserves`, ³​`Foreign exchange reserves`
 # ℹ 4 more variables: `Foreign exchange reserves` &lt;chr&gt;,
@@ -644,7 +656,7 @@ $ Ref.                               &lt;chr&gt; "Ref.", "Ref.", "[3]", "[4]", "
 3 China                  Asia      3,854,885              4,299                 
 4 Japan                  Asia      1,287,470              18,400                
 5 Switzerland            Europe    939,140                13,935                
-6 Russia                 Europe/A… 761,200                5,600                 
+6 India                  Asia      705,342                14,205                
 # ℹ abbreviated names: ¹​country_as_recognized_by_the_un,
 #   ²​foreign_exchange_reserves, ³​foreign_exchange_reserves_2
 # ℹ 4 more variables: foreign_exchange_reserves_3 &lt;chr&gt;,
@@ -670,24 +682,24 @@ $ Ref.                               &lt;chr&gt; "Ref.", "Ref.", "[3]", "[4]", "
 <span id="cb41-18"><a href="#cb41-18" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(reserves)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 6 × 5
-  country     reserves_text date_text      reserves_usd_million date      
-  &lt;chr&gt;       &lt;chr&gt;         &lt;chr&gt;                         &lt;dbl&gt; &lt;date&gt;    
-1 China       3,854,885     1 August 2026               3854885 2026-08-01
-2 Japan       1,287,470     30 June 2026                1287470 2026-06-30
-3 Switzerland 939,140       30 June 2026                 939140 2026-06-30
-4 Russia      761,200       21 August 2026               761200 2026-08-21
-5 India       734,606       9 October 2026               734606 2026-10-09
-6 Taiwan      597,150       30 June 2026                 597150 2026-06-30</code></pre>
+  country     reserves_text date_text    reserves_usd_million date      
+  &lt;chr&gt;       &lt;chr&gt;         &lt;chr&gt;                       &lt;dbl&gt; &lt;date&gt;    
+1 China       3,854,885     1 Aug 2026                3854885 2026-08-01
+2 Japan       1,287,470     30 June 2026              1287470 2026-06-30
+3 Switzerland 939,140       30 June 2026               939140 2026-06-30
+4 India       705,342       20 Nov 2026                705342 2026-11-20
+5 Russia      699,400       20 Nov 2026                699400 2026-11-20
+6 Taiwan      597,150       30 June 2026               597150 2026-06-30</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb43"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb43-1"><a href="#cb43-1" aria-hidden="true" tabindex="-1"></a><span class="fu">glimpse</span>(reserves)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>Rows: 196
 Columns: 5
-$ country              &lt;chr&gt; "China", "Japan", "Switzerland", "Russia", "India…
-$ reserves_text        &lt;chr&gt; "3,854,885", "1,287,470", "939,140", "761,200", "…
-$ date_text            &lt;chr&gt; "1 August 2026", "30 June 2026", "30 June 2026", …
-$ reserves_usd_million &lt;dbl&gt; 3854885, 1287470, 939140, 761200, 734606, 597150,…
-$ date                 &lt;date&gt; 2026-08-01, 2026-06-30, 2026-06-30, 2026-08-21, …</code></pre>
+$ country              &lt;chr&gt; "China", "Japan", "Switzerland", "India", "Russia…
+$ reserves_text        &lt;chr&gt; "3,854,885", "1,287,470", "939,140", "705,342", "…
+$ date_text            &lt;chr&gt; "1 Aug 2026", "30 June 2026", "30 June 2026", "20…
+$ reserves_usd_million &lt;dbl&gt; 3854885, 1287470, 939140, 705342, 699400, 597150,…
+$ date                 &lt;date&gt; 2026-08-01, 2026-06-30, 2026-06-30, 2026-11-20, …</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb45"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb45-1"><a href="#cb45-1" aria-hidden="true" tabindex="-1"></a><span class="do">## ---- 2b. A different Wikipedia table-- Population Table -------------------------------------</span></span>
 <span id="cb45-2"><a href="#cb45-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -849,11 +861,11 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 <div class="cell-output cell-output-stdout">
 <pre><code>Rows: 196
 Columns: 5
-$ country              &lt;chr&gt; "China", "Japan", "Switzerland", "Russia", "India…
-$ reserves_text        &lt;chr&gt; "3,854,885", "1,287,470", "939,140", "761,200", "…
-$ date_text            &lt;chr&gt; "1 August 2026", "30 June 2026", "30 June 2026", …
-$ reserves_usd_million &lt;dbl&gt; 3854885, 1287470, 939140, 761200, 734606, 597150,…
-$ date                 &lt;date&gt; 2026-08-01, 2026-06-30, 2026-06-30, 2026-08-21, …</code></pre>
+$ country              &lt;chr&gt; "China", "Japan", "Switzerland", "India", "Russia…
+$ reserves_text        &lt;chr&gt; "3,854,885", "1,287,470", "939,140", "705,342", "…
+$ date_text            &lt;chr&gt; "1 Aug 2026", "30 June 2026", "30 June 2026", "20…
+$ reserves_usd_million &lt;dbl&gt; 3854885, 1287470, 939140, 705342, 699400, 597150,…
+$ date                 &lt;date&gt; 2026-08-01, 2026-06-30, 2026-06-30, 2026-11-20, …</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb69"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb69-1"><a href="#cb69-1" aria-hidden="true" tabindex="-1"></a><span class="fu">colSums</span>(<span class="fu">is.na</span>(reserves))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
@@ -877,7 +889,7 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 <pre><code>         country  population_text        date_text population_value 
                0                0                0                0 
             date 
-              10 </code></pre>
+               9 </code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb75"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" aria-hidden="true" tabindex="-1"></a><span class="do">## ---- Inspect unsuccessful conversions ------------------------------------</span></span>
 <span id="cb75-2"><a href="#cb75-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -894,19 +906,18 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 <span id="cb77-2"><a href="#cb77-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(<span class="fu">is.na</span>(population_value) <span class="sc">|</span> <span class="fu">is.na</span>(date)) <span class="sc">|&gt;</span></span>
 <span id="cb77-3"><a href="#cb77-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(country, population_text, date_text)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code># A tibble: 10 × 3
-   country               population_text date_text
-   &lt;chr&gt;                 &lt;chr&gt;           &lt;chr&gt;    
- 1 Thailand              70,250,751      2025     
- 2 Lebanon               5,895,466       2026     
- 3 Lesotho               2,116,427       2024     
- 4 Comoros               944,388         2026     
- 5 Bhutan                790,718         2026     
- 6 São Tomé and Príncipe 209,607         2024     
- 7 Grenada               109,021         2021     
- 8 Dominica              65,431          2026     
- 9 Saint Kitts and Nevis 51,320          2022     
-10 Pitcairn Islands (UK) 35              2023     </code></pre>
+<pre><code># A tibble: 9 × 3
+  country               population_text date_text
+  &lt;chr&gt;                 &lt;chr&gt;           &lt;chr&gt;    
+1 Thailand              70,250,751      2025     
+2 Lesotho               2,116,427       2024     
+3 Comoros               944,388         2026     
+4 Bhutan                790,718         2026     
+5 São Tomé and Príncipe 209,607         2024     
+6 Grenada               109,021         2021     
+7 Dominica              65,395          Nov 2026 
+8 Saint Kitts and Nevis 51,320          2022     
+9 Pitcairn Islands (UK) 35              2023     </code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a><span class="do">## ---- Cache what you pulled ----------------------------------------------</span></span>
 <span id="cb79-2"><a href="#cb79-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -918,14 +929,14 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 <span id="cb79-8"><a href="#cb79-8" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(reserves_text) <span class="sc">|&gt;</span> <span class="fu">print</span>(<span class="at">width =</span> <span class="cn">Inf</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 6 × 8
-  country_as_recognized_by_the_un  continent   foreign_exchange_reserves
-  &lt;chr&gt;                            &lt;chr&gt;       &lt;chr&gt;                    
-1 Country(as recognized by the UN) Continent   Including gold           
-2 Country(as recognized by the UN) Continent   US$ million              
-3 China                            Asia        3,854,885                
-4 Japan                            Asia        1,287,470                
-5 Switzerland                      Europe      939,140                  
-6 Russia                           Europe/Asia 761,200                  
+  country_as_recognized_by_the_un  continent foreign_exchange_reserves
+  &lt;chr&gt;                            &lt;chr&gt;     &lt;chr&gt;                    
+1 Country(as recognized by the UN) Continent Including gold           
+2 Country(as recognized by the UN) Continent US$ million              
+3 China                            Asia      3,854,885                
+4 Japan                            Asia      1,287,470                
+5 Switzerland                      Europe    939,140                  
+6 India                            Asia      705,342                  
   foreign_exchange_reserves_2 foreign_exchange_reserves_3
   &lt;chr&gt;                       &lt;chr&gt;                      
 1 Including gold              Excluding gold             
@@ -933,15 +944,15 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 3 4,299                       3,504,805                  
 4 18,400                      1,259,248                  
 5 13,935                      932,282                    
-6 5,600                       434,487                    
+6 14,205                      606,729                    
   foreign_exchange_reserves_4 last_reporteddate ref   
   &lt;chr&gt;                       &lt;chr&gt;             &lt;chr&gt; 
 1 Excluding gold              Last reporteddate "Ref."
 2 Change                      Last reporteddate "Ref."
-3 115,499                     1 August 2026     ""    
+3 115,499                     1 Aug 2026        ""    
 4 16,230                      30 June 2026      ""    
 5 24,490                      30 June 2026      ""    
-6 1,517                       21 August 2026    ""    </code></pre>
+6 8,022                       20 Nov 2026       ""    </code></pre>
 </div>
 </div>
 </section>
@@ -1048,12 +1059,12 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 <span id="cb81-10"><a href="#cb81-10" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(reserves_api)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>      country iso2c iso3c year FI.RES.TOTL.CD status lastupdated
-1 Afghanistan    AF   AFG 2024             NA         2026-10-08
-2 Afghanistan    AF   AFG 2023             NA         2026-10-08
-3 Afghanistan    AF   AFG 2022             NA         2026-10-08
-4 Afghanistan    AF   AFG 2021             NA         2026-10-08
-5 Afghanistan    AF   AFG 2020     9748946327         2026-10-08
-6 Afghanistan    AF   AFG 2019     8497655795         2026-10-08
+1 Afghanistan    AF   AFG 2024             NA         2026-11-11
+2 Afghanistan    AF   AFG 2023             NA         2026-11-11
+3 Afghanistan    AF   AFG 2022             NA         2026-11-11
+4 Afghanistan    AF   AFG 2021             NA         2026-11-11
+5 Afghanistan    AF   AFG 2020     9748946327         2026-11-11
+6 Afghanistan    AF   AFG 2019     8497655795         2026-11-11
                                              region capital longitude latitude
 1 Middle East, North Africa, Afghanistan &amp; Pakistan   Kabul   69.1761  34.5228
 2 Middle East, North Africa, Afghanistan &amp; Pakistan   Kabul   69.1761  34.5228
@@ -1113,8 +1124,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 1 China       2026-08-01          3854885
 2 Japan       2026-06-30          1287470
 3 Switzerland 2026-06-30           939140
-4 Russia      2026-08-21           761200
-5 India       2026-10-09           734606
+4 India       2026-11-20           705342
+5 Russia      2026-11-20           699400
 6 Taiwan      2026-06-30           597150</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb87"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" aria-hidden="true" tabindex="-1"></a><span class="do">## ---- Match countries and calculate differences ---------------------------</span></span>
@@ -1135,8 +1146,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 1 China       2026-08-01          3854885 CN       2024  3.46e12       3456025.
 2 Japan       2026-06-30          1287470 JP       2024  1.23e12       1230667.
 3 Switzerland 2026-06-30           939140 CH       2024  9.09e11        909366.
-4 Russia      2026-08-21           761200 &lt;NA&gt;       NA NA                  NA 
-5 India       2026-10-09           734606 IN       2024  6.43e11        643043.
+4 India       2026-11-20           705342 IN       2024  6.43e11        643043.
+5 Russia      2026-11-20           699400 &lt;NA&gt;       NA NA                  NA 
 6 Taiwan      2026-06-30           597150 &lt;NA&gt;       NA NA                  NA 
 # ℹ 2 more variables: difference_million &lt;dbl&gt;, difference_percent &lt;dbl&gt;</code></pre>
 </div>
@@ -1406,8 +1417,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
    &lt;chr&gt;                &lt;date&gt;       &lt;int&gt;            &lt;dbl&gt;          &lt;dbl&gt;
  1 United States        2025-08-22    2024           253767        910037.
  2 China                2026-08-01    2024          3854885       3456025.
- 3 India                2026-10-09    2024           734606        643043.
- 4 Thailand             2026-07-01    2024           300180        236934.
+ 3 Thailand             2026-07-01    2024           300180        236934.
+ 4 India                2026-11-20    2024           705342        643043.
  5 Japan                2026-06-30    2024          1287470       1230667.
  6 Netherlands          2024-03-01    2024           125451         79130.
  7 Singapore            2026-06-30    2024           426830        383946.
@@ -1428,8 +1439,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
                 &lt;dbl&gt;              &lt;dbl&gt;
  1           -656270.             -72.1 
  2            398860.              11.5 
- 3             91563.              14.2 
- 4             63246.              26.7 
+ 3             63246.              26.7 
+ 4             62299.               9.69
  5             56803.               4.62
  6             46321.              58.5 
  7             42884.              11.2 
@@ -1455,8 +1466,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
     &lt;chr&gt;                    &lt;date&gt;       &lt;int&gt;            &lt;dbl&gt;          &lt;dbl&gt;
   1 United States            2025-08-22    2024           253767       910037. 
   2 China                    2026-08-01    2024          3854885      3456025. 
-  3 India                    2026-10-09    2024           734606       643043. 
-  4 Thailand                 2026-07-01    2024           300180       236934. 
+  3 Thailand                 2026-07-01    2024           300180       236934. 
+  4 India                    2026-11-20    2024           705342       643043. 
   5 Japan                    2026-06-30    2024          1287470      1230667. 
   6 Netherlands              2024-03-01    2024           125451        79130. 
   7 Singapore                2026-06-30    2024           426830       383946. 
@@ -1606,8 +1617,8 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
                  &lt;dbl&gt;              &lt;dbl&gt;
   1         -656270.             -72.1   
   2          398860.              11.5   
-  3           91563.              14.2   
-  4           63246.              26.7   
+  3           63246.              26.7   
+  4           62299.               9.69  
   5           56803.               4.62  
   6           46321.              58.5   
   7           42884.              11.2   
@@ -1788,13 +1799,13 @@ $ date             &lt;date&gt; 2026-07-01, 2025-12-31, 2025-07-01, 2026-06-30, 
 1 China       2026-08-01    2024          3854885       3456025.
 2 Japan       2026-06-30    2024          1287470       1230667.
 3 Switzerland 2026-06-30    2024           939140        909366.
-4 India       2026-10-09    2024           734606        643043.
+4 India       2026-11-20    2024           705342        643043.
   difference_million difference_percent
                &lt;dbl&gt;              &lt;dbl&gt;
 1            398860.              11.5 
 2             56803.               4.62
 3             29774.               3.27
-4             91563.              14.2 </code></pre>
+4             62299.               9.69</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb101"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb101-1"><a href="#cb101-1" aria-hidden="true" tabindex="-1"></a><span class="do">## ---- Cache the comparison ------------------------------------------------</span></span>
 <span id="cb101-2"><a href="#cb101-2" aria-hidden="true" tabindex="-1"></a></span>
