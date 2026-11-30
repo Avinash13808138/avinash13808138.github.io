@@ -1,0 +1,64 @@
+---
+title: "Assignment_08_Summary"
+format: html
+editor: visual
+---
+
+### What does the Fellegi–Sunter model estimate that the workshop’s weighted score does not?
+
+The Fellegi–Sunter model estimates the probabilities of observed agreement patterns among matches and nonmatches and the overall match probability, allowing it to calculate the probability that a particular pair represents the same person. The workshop instead combines field similarities using fixed weights of 0.40, 0.30, and 0.30, producing a similarity score rather than an estimated match probability.
+
+### Why does the paper treat records with a unique ID differently from records without one?
+
+A reliable unique identifier shared across both datasets allows records to be linked directly because it unambiguously identifies the same person. Without such an identifier, researchers must infer matches from fields such as names and dates of birth, where missing values, recording errors, and similarities between different people create uncertainty.
+
+### Step 5
+
+**Linking TRS and TEA Records: Methods, Results, and Limitations**
+
+This project asks how many people appear in both the Teacher Retirement System (TRS) and Texas Education Agency (TEA) files. To connect the files, I checked whether records described the same person, even when names or dates of birth differed. Each simulated file contained 500 records. The data were generated using random seed 42 so the results could be reproduced. An answer key identified 100 pairs belonging to the same people, allowing me to check whether the links were correct.
+
+I first cleaned the names by converting letters to lowercase and removing extra spaces, punctuation, and special characters. I then applied three matching rules. The first required the same first name, last name, and date of birth. The second required the same last name, first initial, and date of birth. The third required matching first and last names but allowed dates of birth to differ by up to one day. Records matched by these rules were set aside before comparing the remaining records.
+
+For the remaining records, I calculated a score based on how closely their names and dates of birth matched. Instead of using the workshop’s original weights, I used the answer key to determine how much importance to give each field. Last name and first name each received approximately 17.7% of the total weight, while date of birth received 64.6%. Date of birth received more weight because different people rarely shared it in these simulated data. The resulting score measures similarity; it is not the probability that a link is correct.
+
+For the final analysis, 40% of the 100 copied matching records were selected for an introduced error. I compared all remaining pairs without restricting comparisons by last-name initial and automatically accepted pairs with scores above 0.95. My priority was to find as many true matches as possible while avoiding incorrect links. Missing a match would make the estimated number of people in both files too low, while an incorrect link would make it too high. Every tested cutoff from 0.91 through 0.97 found all true matches without accepting incorrect links. I therefore selected 0.95 as one suitable cutoff within that range.
+
+Table 1. Linkage performance against the complete answer key
+
+| Linkage stage | 	 | Correct links | 	 | False links | 	 | Precision | 	 | Recall | 	 | F1 |
+|----|----|----|----|----|----|----|----|----|----|----|
+|  |  |  |  |  |  |  |  |  |  |  |
+| Deterministic step | 	 | 91 | 	 | 0 | 	 | 1.000 | 	 | 0.910 | 	 | 0.953 |
+|  |  |  |  |  |  |  |  |  |  |  |
+| Probabilistic step: additional links | 	 | 9 | 	 | 0 | 	 | 1.000 | 	 | 0.090 | 	 | 0.165 |
+|  |  |  |  |  |  |  |  |  |  |  |
+| Combined procedure | 	 | 100 | 	 | 0 | 	 | 1.000 | 	 | 1.000 | 	 | 1.000 |
+
+Note: Recall uses all 100 true matches as its denominator in every row. The probabilistic step’s recall of 0.090 represents nine additional matches; it recovered all nine true matches remaining after deterministic linkage. F1 is the harmonic mean of precision and recall.
+
+![](images/clipboard-2769092693.png)
+
+Figure 1. Combined precision, recall, and F1 across thresholds from 0.70 to 0.99, using estimated weights, no blocking, 40% corruption, and the complete answer key. The dashed line marks 0.95; automatic links require scores above the threshold.
+
+The final procedure found all 100 true matches without making any incorrect links, so it correctly counted the people appearing in both files. Six pairs had scores between 0.85 and 0.95 and were marked for review, but none were true matches. Accepting them would have made the count six people too high. Pairs marked for review therefore need further checking before they are accepted.
+
+The earlier tests showed that the matching choices affected the results. With the original weights, increasing errors from 10% to 40% reduced the number of true matches found from 99 to 93, without adding incorrect links. Restricting comparisons to records with the same last-name initial reduced the number of pairs from 167,281 to 19,055, but excluded three true matches because their initials contained errors. I therefore did not use this restriction in the final analysis.
+
+These results describe simulated records, not actual teacher counts or retirement and certification outcomes. Finding every match here does not mean the method will work equally well with real data. The simulation used a small list of names and a limited set of error types. The same answer key was also used to choose the weights and check the results, so testing on separate data would provide stronger evidence.
+
+The answer key is credible because the matching TEA records were copied from TRS before errors were introduced. However, mistakes in the key could affect both the weights and the reported results, making correct links appear wrong or incorrect links appear correct. Without a reliable answer key, additional identity checks would be needed. People with common names or more errors in their records may be harder to match correctly, which could affect comparisons between groups.
+
+**Data note**
+
+**Source.** The workshop script generated two simulated files, TRS and TEA, with 500 records each and 100 true matches. Random seed 42 was retained. Error rates of 10% and 40% were compared with the workshop’s 20% baseline; the final analysis used 40%.
+
+**Method.** After cleaning names, I applied three matching rules and scored the remaining pairs. The weights were 0.177 each for first and last names and 0.646 for date of birth. Restricting comparisons by last-name initial excluded three true matches, so it was not used. Scores above 0.95 were accepted; the six pairs scoring 0.85–0.95 were reviewed and rejected.
+
+**Selection.** These are fictional records, not actual teachers. The simulation uses limited names and error types and does not capture all the problems found in real records.
+
+**Known gaps.** The same answer key was used to choose weights and check results. The scores measure similarity, not match probabilities. Perfect results here do not guarantee success on new data, and mistakes in the answer key could affect the findings.
+
+### AI Assistance Statement
+
+I used ChatGPT to help modify workshop R code, prepare comparison and diagnostic code, interpret output, and revise written explanations. The instructor provided the original workshop script.

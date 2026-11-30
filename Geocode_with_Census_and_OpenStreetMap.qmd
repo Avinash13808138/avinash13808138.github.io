@@ -1,0 +1,207 @@
+---
+title: "Geocode with Census and OpenStreetMap"
+format: html
+editor: visual
+---
+
+```{r}
+## =============================================================================
+## Geocode the same public address using two services
+## =============================================================================
+
+campus_address <- "800 W Campbell Rd, Richardson, TX 75080"
+
+geocode_once <- function(service) {
+
+  queried_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+
+  result <- tryCatch(
+    tidygeocoder::geo(
+      address = campus_address,
+      method = service,
+      lat = "latitude",
+      long = "longitude",
+      full_results = TRUE
+    ),
+    error = function(e) e
+  )
+
+  if (inherits(result, "error")) {
+    return(list(
+      summary = data.frame(
+        service = service,
+        address = campus_address,
+        latitude = NA_real_,
+        longitude = NA_real_,
+        status = "service_error",
+        queried_at = queried_at,
+        note = conditionMessage(result)
+      ),
+      raw = NULL
+    ))
+  }
+
+  latitude <- if (nrow(result) > 0) result$latitude[1] else NA_real_
+  longitude <- if (nrow(result) > 0) result$longitude[1] else NA_real_
+
+  list(
+    summary = data.frame(
+      service = service,
+      address = campus_address,
+      latitude = latitude,
+      longitude = longitude,
+      status = if (
+        is.finite(latitude) && is.finite(longitude)
+      ) "matched" else "unmatched",
+      queried_at = queried_at,
+      note = ""
+    ),
+    raw = result
+  )
+}
+
+census_result <- geocode_once("census")
+osm_result <- geocode_once("osm")
+
+coordinate_comparison <- rbind(
+  census_result$summary,
+  osm_result$summary
+)
+
+print(coordinate_comparison, digits = 10, row.names = FALSE)
+```
+
+```{r}
+## =============================================================================
+## Calculate distance in meters
+## =============================================================================
+
+distance_meters <- NA_real_
+
+if (all(coordinate_comparison$status == "matched")) {
+
+  campus_points <- st_as_sf(
+    coordinate_comparison,
+    coords = c("longitude", "latitude"),
+    crs = 4326,
+    remove = FALSE
+  )
+
+  distance_meters <- as.numeric(
+    units::set_units(
+      st_distance(campus_points[1, ], campus_points[2, ]),
+      "m"
+    )
+  )
+
+  cat(
+    "Distance between the returned points:",
+    round(distance_meters, 2),
+    "meters\n"
+  )
+
+} else {
+
+  message(
+    "Distance cannot be calculated because both services ",
+    "did not return coordinates. Keep the unmatched/error results."
+  )
+}
+```
+
+```{r}
+## =============================================================================
+## Save the exercise without needing to repeat the requests
+## =============================================================================
+
+class11_dir <- file.path(getwd(), "class11_geocoding")
+dir.create(class11_dir, recursive = TRUE, showWarnings = FALSE)
+
+write.csv(
+  coordinate_comparison,
+  file.path(class11_dir, "coordinate_comparison.csv"),
+  row.names = FALSE
+)
+
+saveRDS(
+  list(
+    census = census_result,
+    osm = osm_result,
+    distance_meters = distance_meters
+  ),
+  file.path(class11_dir, "geocoding_results.rds")
+)
+
+cat(
+  "Results saved in:\n",
+  normalizePath(class11_dir, winslash = "/"),
+  "\n"
+)
+```
+
+**Which point is “right”?**
+
+Neither is automatically correct. First define the intended location: the campus entrance, a particular building, a street address position, or the campus center.
+
+The Census Geocoder approximates coordinates using MAF/TIGER address ranges. Its result is not necessarily a surveyed building location. Compare both results with the returned match descriptions and an authoritative campus map. Distance between providers measures **disagreement**, not accuracy against a known true location.
+
+The Census and OpenStreetMap geocoders returned locations 857.21 meters apart for the same address. Both reported successful matches, but a successful match does not guarantee positional accuracy. Neither point can be declared correct from the coordinates alone. We must establish whether the intended location is a particular building, an entrance, or the campus, then compare the matches with an authoritative campus map.
+
+```{r}
+View(census_result$raw)
+View(osm_result$raw)
+```
+
+Both geocoders successfully matched the address, but they represented different features. The Census result used a TIGER street segment with an address range of 800–898 West Campbell Road. OpenStreetMap matched the Activity Center, a university building. Their coordinates were 857.21 meters apart. Neither is automatically correct: accuracy depends on the intended location and should be checked against an authoritative campus map. This demonstrates that a successful address match does not necessarily locate the specific building a researcher intended.
+
+**Discussion**
+
+### 4a. Geocodes: matching, missingness, and privacy
+
+-   An address becomes a point through a reference database and matching rules. It is not simply “found.”
+
+-   Rural routes, PO boxes, new developments, apartment formats, and multilingual addresses may create matching difficulties. Which groups are affected must be checked empirically.
+
+-   If unmatched addresses disproportionately belong to particular places or populations, analyzing only matched records can create **selection bias**.
+
+-   Retain match status and compare matching rates across relevant groups.
+
+-   Addresses submitted through an API reach the geocoding provider’s server. For this exercise, the public campus address is appropriate; sensitive participant addresses require a separate privacy assessment.
+
+### 4b. Interactive maps: design affects interpretation
+
+-   **Counts versus rates:** More incidents may reflect a larger population rather than greater individual risk.
+
+-   **Geographic units:** District, tract, or precinct boundaries can reveal or conceal patterns.
+
+-   **Breaks and colors:** Different classifications can make the same differences appear dramatic or modest.
+
+-   **Zoom and pop-ups:** These can expose specific homes, workplaces, or sensitive events that an aggregate table would not reveal.
+
+-   A district’s characteristics should not automatically be assigned to every individual living there—the **ecological fallacy**.
+
+### 4c. Location services: anonymity and consent
+
+Removing names is insufficient to guarantee anonymity. In de Montjoye et al.’s dataset of 1.5 million people, four randomly selected spatiotemporal observations uniquely distinguished 95% of mobility traces. That finding depends on the dataset and its resolution; it is not a universal claim that any four coordinates identify anyone.
+
+Prepare to explain:
+
+-   Repeated locations can reveal home, work, and routines.
+
+-   A unique trace may be linked to a person using outside information.
+
+-   Permission to use location for navigation does not necessarily imply informed agreement to resale or research use.
+
+-   Aggregation, restricted access, reduced precision, and privacy-preserving methods can reduce risk, but their adequacy needs assessment.
+
+### 4d. Spatial modeling: dependence and geographic units
+
+Neighboring areas may share unobserved influences. **When regression errors are spatially correlated, conventional OLS standard errors can be wrong**, often overstating precision under positive dependence. Similarity among neighboring outcomes alone does not establish correlated residuals.
+
+-   **Spatial error model:** Dependence operates through omitted or unobserved spatial influences in the errors.
+
+-   **Spatial lag model:** Outcomes are linked through neighboring outcomes, requiring a substantive justification for that interaction.
+
+-   Neither model automatically establishes causality.
+
+-   Changing boundaries or geographic scale can change results—the **modifiable areal unit problem**, or MAUP. Walker’s modeling chapter discusses spatial and geographically weighted approaches.

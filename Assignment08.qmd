@@ -1,0 +1,1747 @@
+---
+title: "Assignment 8"
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-summary: "Show code"
+execute:
+  echo: true
+  warning: false
+  message: false
+  error: false
+editor: visual
+---
+
+```{r}
+
+# Record Linkage Workshop for EPPS 6302
+# Complete R Implementation with Sample Datasets
+# Author: Karl Ho
+# Updated: 2025
+
+# ============================================================================
+# SETUP AND PACKAGE INSTALLATION
+# ============================================================================
+
+# Packages required for the workshop (all on CRAN)
+required_packages <- c(
+  "tidyverse",        # Data manipulation
+  "stringdist",       # String similarity metrics
+  "phonics",          # Phonetic matching (Soundex, Metaphone, NYSIIS)
+  "data.table",       # Fast data operations
+  "logger"            # Logging and debugging
+)
+
+# Install any missing required packages
+missing_pkgs <- required_packages[!sapply(required_packages, requireNamespace, quietly = TRUE)]
+if (length(missing_pkgs) > 0) install.packages(missing_pkgs)
+
+# Load packages
+invisible(lapply(required_packages, library, character.only = TRUE))
+
+# Optional: RecordLinkage is archived on CRAN and fuzzywuzzy is not a CRAN
+# package, so they are not required. Students do not need them for this workshop.
+
+# ============================================================================
+# PART 1: GENERATE SAMPLE DATASETS
+# ============================================================================
+
+set.seed(42)
+
+# Create Texas Government Employee Data (TRS - Teacher Retirement System)
+create_trs_data <- function(n = 500) {
+  
+  first_names <- c("John", "Maria", "Robert", "Jennifer", "Michael", "Sarah",
+                   "David", "Patricia", "James", "Linda", "Daniel", "Barbara")
+  last_names <- c("Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia",
+                  "Miller", "Davis", "Rodriguez", "Martinez", "Hernandez", "Lopez")
+  
+  trs <- tibble(
+    record_id = paste0("TRS_", 1:n),
+    first_name = sample(first_names, n, replace = TRUE),
+    last_name = sample(last_names, n, replace = TRUE),
+    dob = sample(seq(as.Date("1950-01-01"), as.Date("1985-12-31"), by = "day"), n),
+    years_service = sample(5:40, n, replace = TRUE),
+    salary_group = sample(c("Elementary", "Secondary", "Administration"), n, replace = TRUE),
+    retirement_date = NA_Date_
+  ) %>%
+    mutate(
+      # Some retirements for older employees
+      retirement_date = case_when(
+        years_service > 30 ~ as.Date(paste0(2020 + sample(0:4, n, replace = TRUE), 
+                                              "-", 
+                                              sample(1:12, n, replace = TRUE, prob = rep(1/12, 12)),
+                                              "-01")),
+        TRUE ~ NA_Date_
+      )
+    )
+  
+  return(trs)
+}
+
+# Create Education Agency Data (TEA - Texas Education Agency)
+create_tea_data <- function(trs, n = 500, num_matches = 100, corruption_rate = 0.2) {
+  
+  first_names <- c("John", "Maria", "Robert", "Jennifer", "Michael", "Sarah",
+                   "David", "Patricia", "James", "Linda", "Daniel", "Barbara",
+                   "Jon", "Mary", "Rob", "Jen", "Mike", "Sara")  # Include variations
+  last_names <- c("Smith", "Smithe", "Smyth", "Johnson", "Jonson", "Williams", 
+                  "Brown", "Jones", "Garcia", "Miller", "Davis", "Rodriguez", 
+                  "Martinez", "Hernandez", "Lopez", "Sanchez")
+  
+  tea <- tibble(
+    record_id = paste0("TEA_", 1:n),
+    first_name = sample(first_names, n, replace = TRUE),
+    last_name = sample(last_names, n, replace = TRUE),
+    dob = sample(seq(as.Date("1950-01-01"), as.Date("1985-12-31"), by = "day"), n),
+    certification = sample(c("Science", "Math", "English", "Social Studies", "Special Ed"), n, replace = TRUE),
+    school_district = sample(paste0("District_", 1:50), n, replace = TRUE),
+    hire_date = sample(seq(as.Date("1990-01-01"), as.Date("2020-12-31"), by = "day"), n)
+  )
+  
+  # Make the first num_matches TEA records true matches of TRS_1..TRS_num_matches.
+  # The remaining TEA records are unrelated people (true non-matches).
+  tea$first_name[1:num_matches] <- trs$first_name[1:num_matches]
+  tea$last_name[1:num_matches] <- trs$last_name[1:num_matches]
+  tea$dob[1:num_matches] <- trs$dob[1:num_matches]
+
+  # Introduce data quality issues in the matched records only
+  # About 20% of matched records have corruption or variation
+  corruption_indices <- sample(1:num_matches, size = round(num_matches * corruption_rate), replace = FALSE)
+  
+  for (idx in corruption_indices) {
+    flip <- sample(1:3, 1)
+    
+    if (flip == 1) {
+      # Introduce name variation
+      tea$first_name[idx] <- abbreviate(tea$first_name[idx], minlength = 3)
+    } else if (flip == 2) {
+      # Introduce small typo in last name
+      last_chars <- nchar(tea$last_name[idx])
+      if (last_chars > 1) {
+        typo_pos <- sample(1:last_chars, 1)
+        wrong_char <- sample(letters[!(letters %in% unlist(strsplit(tea$last_name[idx], "")))], 1)
+        tea$last_name[idx] <- paste0(
+          substr(tea$last_name[idx], 1, typo_pos - 1),
+          wrong_char,
+          substr(tea$last_name[idx], typo_pos + 1, last_chars)
+        )
+      }
+    } else {
+      # Shift DOB slightly (data entry error)
+      tea$dob[idx] <- tea$dob[idx] + sample(c(-1, 1), 1)
+    }
+  }
+  
+  return(tea)
+}
+
+# Create a subset of KNOWN matches for validation
+create_validation_set <- function(trs, tea, num_matches = 100) {
+  
+  # Take first 100 records from TRS
+  trs_subset <- trs %>% slice(1:num_matches)
+  
+  # These are the "true" matches in TEA
+  true_matches <- tea %>%
+    slice(1:num_matches) %>%
+    rename_with(~paste0("tea_", .), everything()) %>%
+    rename(tea_record_id = tea_record_id)
+  
+  # Create ground truth
+  validation <- tibble(
+    trs_record_id = trs_subset$record_id,
+    tea_record_id = true_matches$tea_record_id,
+    is_match = TRUE
+  )
+  
+  return(validation)
+}
+
+# Generate data
+
+corruption_rate <- 0.40
+
+cat("Generating sample datasets...\n")
+cat("Corruption rate:", corruption_rate, "\n")
+
+trs_data <- create_trs_data(500)
+
+tea_data <- create_tea_data(
+  trs_data,
+  n = 500,
+  num_matches = 100,
+  corruption_rate = corruption_rate
+)
+
+validation_set <- create_validation_set(
+  trs_data,
+  tea_data,
+  num_matches = 100
+)
+
+# ============================================================================
+# PART 2: DATA STANDARDIZATION AND CLEANING
+# ============================================================================
+
+standardize_names <- function(name) {
+  name %>%
+    tolower() %>%              # Convert to lowercase
+    str_trim() %>%             # Remove leading/trailing whitespace
+    str_squish() %>%           # Remove extra internal whitespace
+    str_replace_all("[^a-z ]", "")  # Remove punctuation/special characters
+}
+
+standardize_date <- function(date_col) {
+  as.Date(date_col)
+}
+
+standardize_zipcodes <- function(zip) {
+  # Ensure 5-digit format
+  zip <- as.character(zip)
+  str_pad(zip, width = 5, side = "left", pad = "0")
+}
+
+# Create clean versions
+trs_clean <- trs_data %>%
+  mutate(
+    first_name_std = standardize_names(first_name),
+    last_name_std = standardize_names(last_name),
+    first_initial = substr(first_name_std, 1, 1),
+    dob_std = standardize_date(dob)
+  )
+
+tea_clean <- tea_data %>%
+  mutate(
+    first_name_std = standardize_names(first_name),
+    last_name_std = standardize_names(last_name),
+    first_initial = substr(first_name_std, 1, 1),
+    dob_std = standardize_date(dob)
+  )
+
+cat("\nStandardized TRS sample:\n")
+print(trs_clean %>% select(record_id, last_name, last_name_std, dob, dob_std) %>% head(3))
+
+# ============================================================================
+# PART 3: DETERMINISTIC LINKAGE RULES
+# ============================================================================
+
+deterministic_linkage <- function(data_a, data_b, 
+                                  id_col_a = "record_id", 
+                                  id_col_b = "record_id") {
+  
+  log_info("Starting deterministic linkage...")
+  
+  matches <- tibble()
+  remaining_a <- data_a
+  remaining_b <- data_b
+  
+  # RULE 1: Exact match on last name + first name + DOB
+  # (Highest confidence)
+  log_info("Applying Rule 1: Last name + First name + DOB")
+  
+  rule1 <- remaining_a %>%
+    inner_join(
+      remaining_b,
+      by = c("last_name_std" = "last_name_std",
+             "first_name_std" = "first_name_std",
+             "dob_std" = "dob_std"),
+      suffix = c("_a", "_b")
+    ) %>%
+    mutate(
+      rule_applied = "Rule_1_FullName_DOB",
+      confidence = 0.99
+    ) %>%
+    select(!!sym(paste0(id_col_a, "_a")), 
+           !!sym(paste0(id_col_b, "_b")), 
+           rule_applied, confidence)
+  
+  matches <- bind_rows(matches, rule1)
+  
+  # Remove matched records
+  # Matched IDs come back as record_id_a / record_id_b (from the suffixes)
+  remaining_a <- anti_join(remaining_a, rule1, by = setNames("record_id_a", id_col_a))
+  remaining_b <- anti_join(remaining_b, rule1, by = setNames("record_id_b", id_col_b))
+  
+  log_info(paste("Rule 1 found", nrow(rule1), "matches"))
+  
+  # RULE 2: Last name + Last name initial + DOB
+  # (For records where first name varies slightly)
+  log_info("Applying Rule 2: Last name + First initial + DOB")
+  
+  rule2 <- remaining_a %>%
+    inner_join(
+      remaining_b,
+      by = c("last_name_std" = "last_name_std",
+             "first_initial" = "first_initial",
+             "dob_std" = "dob_std"),
+      suffix = c("_a", "_b")
+    ) %>%
+    mutate(
+      rule_applied = "Rule_2_LastName_Initial_DOB",
+      confidence = 0.95
+    ) %>%
+    select(record_id_a, record_id_b, rule_applied, confidence)
+
+  matches <- bind_rows(matches, rule2)
+  remaining_a <- anti_join(remaining_a, rule2, by = setNames("record_id_a", id_col_a))
+  remaining_b <- anti_join(remaining_b, rule2, by = setNames("record_id_b", id_col_b))
+  
+  log_info(paste("Rule 2 found", nrow(rule2), "matches"))
+  
+  # RULE 3: Last name + First name + DOB within 1 day
+  # (For data entry errors on DOB)
+  log_info("Applying Rule 3: Last name + First name + DOB (±1 day)")
+  
+  rule3 <- remaining_a %>%
+    cross_join(remaining_b, suffix = c("_a", "_b")) %>%
+    filter(
+      last_name_std_a == last_name_std_b,
+      first_name_std_a == first_name_std_b,
+      abs(as.numeric(difftime(dob_std_a, dob_std_b, units = "days"))) <= 1
+    ) %>%
+    select(record_id_a, record_id_b) %>%
+    mutate(
+      rule_applied = "Rule_3_DOBFlex",
+      confidence = 0.90
+    )
+
+  if (nrow(rule3) > 0) {
+    # Remove duplicates (keep first match only)
+    rule3 <- rule3 %>% distinct(record_id_a, .keep_all = TRUE)
+    matches <- bind_rows(matches, rule3)
+    remaining_a <- anti_join(remaining_a, rule3, by = setNames("record_id_a", id_col_a))
+    remaining_b <- anti_join(remaining_b, rule3, by = setNames("record_id_b", id_col_b))
+  }
+  
+  log_info(paste("Rule 3 found", nrow(rule3), "matches"))
+  
+  result <- list(
+    matches = matches,
+    remaining_a = remaining_a,
+    remaining_b = remaining_b,
+    summary = tibble(
+      Rule = c("Rule 1", "Rule 2", "Rule 3"),
+      Matches = c(nrow(rule1), nrow(rule2), nrow(rule3))
+    )
+  )
+  
+  return(result)
+}
+
+# Execute deterministic linkage
+det_result <- deterministic_linkage(trs_clean, tea_clean)
+
+cat("\nDeterministic Linkage Summary:\n")
+print(det_result$summary)
+
+cat("\nFirst 5 deterministic matches:\n")
+print(head(det_result$matches, 5))
+
+# ============================================================================
+# PART 4: PROBABILISTIC LINKAGE - SIMILARITY SCORING
+# ============================================================================
+
+# Calculate string similarity using Jaro-Winkler
+calculate_string_similarity <- function(str1, str2, method = "jw") {
+  
+  if (is.na(str1) | is.na(str2)) {
+    return(NA_real_)
+  }
+  
+  # Jaro-Winkler returns distance (0-1), we want similarity
+  1 - stringdist(str1, str2, method = method)
+}
+
+# Vectorized version for efficiency
+calculate_similarity_matrix <- function(data_a, data_b, 
+                                        field_a, field_b,
+                                        method = "jw") {
+  
+  similarity_matrix <- matrix(
+    nrow = nrow(data_a),
+    ncol = nrow(data_b)
+  )
+  
+  for (i in 1:nrow(data_a)) {
+    for (j in 1:nrow(data_b)) {
+      similarity_matrix[i, j] <- calculate_string_similarity(
+        data_a[[field_a]][i],
+        data_b[[field_b]][j],
+        method = method
+      )
+    }
+  }
+  
+  return(similarity_matrix)
+}
+
+# More efficient: Use vectorized stringdistmatrix
+calculate_similarity_efficient <- function(data_a_field, data_b_field) {
+  
+  dist_matrix <- stringdistmatrix(
+    data_a_field,
+    data_b_field,
+    method = "jw",
+    useNames = "strings"
+  )
+  
+  # Convert distance to similarity (1 - distance)
+  similarity <- 1 - dist_matrix
+  
+  return(similarity)
+}
+
+# For unmatched records, compute similarities
+unmatched_a <- det_result$remaining_a
+unmatched_b <- det_result$remaining_b
+
+cat(paste("\nComputing probabilistic matches for", 
+          nrow(unmatched_a), "unmatched records in TRS and",
+          nrow(unmatched_b), "in TEA...\n"))
+
+# Calculate similarities for each field
+last_name_sim <- calculate_similarity_efficient(
+  unmatched_a$last_name_std,
+  unmatched_b$last_name_std
+)
+
+first_name_sim <- calculate_similarity_efficient(
+  unmatched_a$first_name_std,
+  unmatched_b$first_name_std
+)
+
+# DOB exact match (1 if exact, 0 if different, 0.95 if within 1 day)
+# Rows = records in unmatched_a, columns = records in unmatched_b
+# (same orientation as the name-similarity matrices)
+dob_sim <- outer(
+  as.numeric(unmatched_a$dob_std),
+  as.numeric(unmatched_b$dob_std),
+  function(x, y) {
+    diff_days <- abs(x - y)
+    ifelse(diff_days == 0, 1.0, ifelse(diff_days == 1, 0.95, 0.0))
+  }
+)
+
+# Convert to dataframes for easier manipulation
+all_comparisons <- expand_grid(
+  idx_a = 1:nrow(unmatched_a),
+  idx_b = 1:nrow(unmatched_b)
+) %>%
+  mutate(
+    record_id_a = unmatched_a$record_id[idx_a],
+    record_id_b = unmatched_b$record_id[idx_b],
+    
+    # Extract similarities
+    last_name_sim = sapply(1:n(), function(k) {
+      last_name_sim[idx_a[k], idx_b[k]]
+    }),
+    first_name_sim = sapply(1:n(), function(k) {
+      first_name_sim[idx_a[k], idx_b[k]]
+    }),
+    dob_sim = sapply(1:n(), function(k) {
+      dob_sim[idx_a[k], idx_b[k]]
+    })
+  ) %>%
+  select(record_id_a, record_id_b, last_name_sim, first_name_sim, dob_sim)
+
+# Calculate weighted match score
+# Weights can be adjusted based on domain knowledge
+all_comparisons <- all_comparisons %>%
+  mutate(
+    match_score = (
+      last_name_sim * 0.40 +   # Last name most important
+      first_name_sim * 0.30 +  # First name medium importance
+      dob_sim * 0.30           # DOB medium importance
+    )
+  )
+
+cat("\nMatch score distribution:\n")
+print(all_comparisons %>%
+  summarise(
+    min = min(match_score),
+    q25 = quantile(match_score, 0.25),
+    median = median(match_score),
+    q75 = quantile(match_score, 0.75),
+    max = max(match_score),
+    n = n()
+  ))
+
+# Apply thresholds
+probabilistic_matches <- all_comparisons %>%
+  mutate(
+    classification = case_when(
+      match_score > 0.95 ~ "LINK",
+      match_score >= 0.85 & match_score <= 0.95 ~ "REVIEW",
+      TRUE ~ "NO_LINK"
+    )
+  ) %>%
+  filter(classification %in% c("LINK", "REVIEW"))
+
+cat("\nProbabilistic matches by classification:\n")
+print(probabilistic_matches %>%
+  count(classification))
+
+cat("\nSample LINK decisions (high confidence):\n")
+print(probabilistic_matches %>%
+  filter(classification == "LINK") %>%
+  head(5))
+
+cat("\nSample REVIEW decisions (uncertain):\n")
+print(probabilistic_matches %>%
+  filter(classification == "REVIEW") %>%
+  head(5))
+
+# ============================================================================
+# PART 5: VALIDATION AND QUALITY ASSESSMENT
+# ============================================================================
+
+# Combine deterministic and probabilistic matches
+all_matches <- bind_rows(
+  det_result$matches %>%
+    select(record_id_a, record_id_b) %>%
+    mutate(match_score = 0.99, source = "Deterministic"),
+  
+  probabilistic_matches %>%
+    filter(classification == "LINK") %>%
+    select(record_id_a, record_id_b, match_score) %>%
+    mutate(source = "Probabilistic_Auto")
+)
+
+# Add TEA record IDs for cross-reference
+all_matches <- all_matches %>%
+  mutate(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  ) %>%
+  select(trs_record_id, tea_record_id, match_score, source)
+
+# ============================================================================
+# ASSESSMENT: PRECISION, RECALL, F1-SCORE
+# ============================================================================
+
+assess_linkage_quality <- function(all_matches, validation_set) {
+  
+  log_info("Assessing linkage quality against validation set...")
+  
+  # Convert to comparable format
+  our_matches <- all_matches %>%
+    mutate(our_match = 1) %>%
+    select(trs_record_id, tea_record_id, our_match)
+  
+  true_matches <- validation_set %>%
+    rename(trs_record_id = trs_record_id, 
+           tea_record_id = tea_record_id) %>%
+    mutate(true_match = 1) %>%
+    select(trs_record_id, tea_record_id, true_match)
+  
+  # Full outer join to get all possibilities
+  assessment <- true_matches %>%
+    full_join(our_matches, 
+              by = c("trs_record_id", "tea_record_id")) %>%
+    mutate(
+      true_match = replace_na(true_match, 0),
+      our_match = replace_na(our_match, 0)
+    )
+  
+  # Calculate metrics
+  tp <- sum(assessment$true_match == 1 & assessment$our_match == 1)  # True positives
+  fp <- sum(assessment$true_match == 0 & assessment$our_match == 1)  # False positives
+  fn <- sum(assessment$true_match == 1 & assessment$our_match == 0)  # False negatives
+  tn <- sum(assessment$true_match == 0 & assessment$our_match == 0)  # True negatives
+  
+  precision <- if (tp + fp > 0) tp / (tp + fp) else NA_real_
+  recall <- if (tp + fn > 0) tp / (tp + fn) else NA_real_
+  f1 <- if (!is.na(precision) & !is.na(recall) & precision + recall > 0) {
+    2 * (precision * recall) / (precision + recall)
+  } else {
+    NA_real_
+  }
+  
+  accuracy <- (tp + tn) / nrow(assessment)
+  
+  results <- list(
+    metrics = tibble(
+      Metric = c("Precision", "Recall", "F1-Score", "Accuracy"),
+      Value = c(precision, recall, f1, accuracy),
+      Interpretation = c(
+        "Of matches we made, what % were correct?",
+        "Of all true matches, what % did we find?",
+        "Harmonic mean of precision and recall",
+        "What % of all decisions were correct?"
+      )
+    ),
+    confusion_matrix = tibble(
+      Metric = c("True Positives", "False Positives", "False Negatives", "True Negatives"),
+      Count = c(tp, fp, fn, tn)
+    ),
+    detailed = assessment
+  )
+  
+  return(results)
+}
+
+# Run assessment
+quality_assessment <- assess_linkage_quality(all_matches, validation_set)
+
+cat("\n=== LINKAGE QUALITY ASSESSMENT ===\n")
+cat("Performance Metrics:\n")
+print(quality_assessment$metrics)
+
+cat("\nConfusion Matrix:\n")
+print(quality_assessment$confusion_matrix)
+
+# ============================================================================
+# PART 6: DIAGNOSTIC AND TROUBLESHOOTING
+# ============================================================================
+
+# False positives: Matches we made that shouldn't have
+false_positives <- quality_assessment$detailed %>%
+  filter(true_match == 0 & our_match == 1) %>%
+  left_join(
+    all_matches %>% select(trs_record_id, tea_record_id, match_score),
+    by = c("trs_record_id", "tea_record_id")
+  ) %>%
+  select(trs_record_id, tea_record_id, match_score)
+
+cat("\n=== FALSE POSITIVES (Incorrect Matches) ===\n")
+if (nrow(false_positives) > 0) {
+  cat("Found", nrow(false_positives), "false positives. Examples:\n")
+  print(head(false_positives, 3))
+  
+  cat("\nMatch scores of false positives:\n")
+  print(summary(false_positives$match_score))
+} else {
+  cat("No false positives! Excellent precision.\n")
+}
+
+# False negatives: Matches we missed
+false_negatives <- quality_assessment$detailed %>%
+  filter(true_match == 1 & our_match == 0) %>%
+  select(trs_record_id, tea_record_id)
+
+cat("\n=== FALSE NEGATIVES (Missed Matches) ===\n")
+if (nrow(false_negatives) > 0) {
+  cat("Found", nrow(false_negatives), "false negatives (missed matches). Examples:\n")
+  print(head(false_negatives, 3))
+  
+  # Investigate why we missed these
+  investigation <- false_negatives %>%
+    slice(1) %>%  # Investigate first missed match
+    left_join(all_comparisons, 
+              by = c("trs_record_id" = "record_id_a", 
+                     "tea_record_id" = "record_id_b"))
+  
+  if (nrow(investigation) > 0) {
+    cat("\nWhy did we miss this match?\n")
+    print(investigation %>% select(last_name_sim, first_name_sim, dob_sim, match_score))
+  }
+} else {
+  cat("No false negatives! Excellent recall.\n")
+}
+
+# ============================================================================
+# PART 7: SENSITIVITY ANALYSIS
+# ============================================================================
+
+sensitivity_analysis <- function(all_comparisons) {
+  
+  log_info("Running sensitivity analysis on thresholds...")
+  
+  thresholds <- seq(0.70, 0.99, by = 0.05)
+  
+  results <- tibble()
+  
+  for (threshold in thresholds) {
+    
+    test_matches <- all_comparisons %>%
+      filter(match_score >= threshold) %>%
+      mutate(our_match = 1) %>%
+      select(record_id_a, record_id_b, our_match)
+    
+    # Quick assessment (using first 100 validation records)
+    # This is illustrative - full validation would use complete validation set
+    # Assess matches against the complete validation set
+assessment <- validation_set %>%
+  rename(record_id_a = trs_record_id, record_id_b = tea_record_id) %>%
+  full_join(test_matches, by = c("record_id_a", "record_id_b")) %>%
+  mutate(
+    is_match = replace_na(is_match, 0),
+    our_match = replace_na(our_match, 0)
+  )
+    tp <- sum(assessment$is_match == 1 & assessment$our_match == 1)
+    fp <- sum(assessment$is_match == 0 & assessment$our_match == 1)
+    fn <- sum(assessment$is_match == 1 & assessment$our_match == 0)
+    
+    precision <- if (tp + fp > 0) tp / (tp + fp) else 0
+    recall <- if (tp + fn > 0) tp / (tp + fn) else 0
+    f1 <- if (precision + recall > 0) 2 * (precision * recall) / (precision + recall) else 0
+    
+    results <- bind_rows(results, tibble(
+      threshold = threshold,
+      num_matches = nrow(test_matches),
+      precision = precision,
+      recall = recall,
+      f1 = f1
+    ))
+  }
+  
+  return(results)
+}
+
+sensitivity_results <- sensitivity_analysis(all_comparisons)
+
+cat("\n=== SENSITIVITY ANALYSIS ===\n")
+cat("Performance across different thresholds:\n")
+print(sensitivity_results)
+
+# Visualize sensitivity
+plot_sensitivity <- sensitivity_results %>%
+  select(threshold, precision, recall, f1) %>%
+  pivot_longer(-threshold, names_to = "metric", values_to = "value") %>%
+  ggplot(aes(x = threshold, y = value, color = metric, linetype = metric)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(
+    title = "Linkage Quality vs. Threshold",
+    x = "Match Score Threshold",
+    y = "Performance Metric",
+    color = "Metric",
+    linetype = "Metric"
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5), legend.position = "bottom", text = element_text(family="Palatino"))
+
+cat("\n[Sensitivity plot would display here if interactive]\n")
+
+# ============================================================================
+# PART 8: FINAL RECOMMENDATIONS AND DOCUMENTATION
+# ============================================================================
+
+create_linkage_report <- function(quality_metrics, match_decisions, all_matches) {
+  
+  cat("\n")
+  cat(strrep("=", 50), "\n", sep = "")
+  cat("RECORD LINKAGE PROJECT COMPLETION REPORT\n")
+  cat(strrep("=", 50), "\n", sep = "")
+  
+  cat("\n## SUMMARY OF RESULTS\n\n")
+  
+  cat("Total records in TRS database:", nrow(trs_data), "\n")
+  cat("Total records in TEA database:", nrow(tea_data), "\n")
+  cat("Successful matches found:", nrow(all_matches), "\n")
+  cat("Match rate:", round(nrow(all_matches) / nrow(trs_data) * 100, 1), "%\n\n")
+  
+  cat("## QUALITY METRICS\n\n")
+  print(quality_metrics$metrics)
+  
+  cat("\n## RECOMMENDATIONS\n\n")
+  
+  cat("1. THRESHOLD SELECTION\n")
+  cat("   Current: 0.95 for automatic linking, 0.85-0.95 for review\n")
+  cat("   Recommendation: Consider adjusting based on your precision/recall tradeoff\n")
+  cat("   - If you value precision (few false matches): Keep threshold at 0.95+\n")
+  cat("   - If you value recall (find all matches): Lower to 0.85\n\n")
+  
+  cat("2. UNMATCHED RECORDS REVIEW\n")
+  cat("   Manual review recommended for", 
+      sum(probabilistic_matches$classification == "REVIEW"), 
+      "uncertain cases\n\n")
+  
+  cat("3. DATA QUALITY IMPROVEMENT\n")
+  cat("   - Standardize name formats in source systems\n")
+  cat("   - Validate dates of birth at point of entry\n")
+  cat("   - Consider implementing unique identifiers\n\n")
+  
+  cat("4. PRIVACY AND SECURITY\n")
+  cat("   - Store linked data with access restrictions\n")
+  cat("   - Never release individual-level matches without IRB approval\n")
+  cat("   - Consider aggregating results before publication\n\n")
+  
+  cat("5. DOCUMENTATION\n")
+  cat("   - Linkage rules have been logged above\n")
+  cat("   - Reproducible workflow maintained\n")
+  cat("   - Save this report with final dataset\n")
+}
+
+create_linkage_report(quality_assessment, probabilistic_matches, all_matches)
+
+# ============================================================================
+# PART 9: EXPORT RESULTS
+# ============================================================================
+
+# Save matched dataset
+matched_dataset <- trs_clean %>%
+  inner_join(
+    all_matches %>% select(trs_record_id, tea_record_id, match_score),
+    by = c("record_id" = "trs_record_id")
+  ) %>%
+  inner_join(
+    tea_clean %>% rename_with(~paste0("tea_", .), everything()),
+    by = c("tea_record_id" = "tea_record_id")
+  )
+
+# Save for external use (select relevant columns)
+export_dataset <- matched_dataset %>%
+  select(
+    trs_record_id = record_id,
+    tea_record_id = tea_record_id,
+    match_score,
+    
+    # From TRS
+    trs_first_name = first_name,
+    trs_last_name = last_name,
+    trs_dob = dob,
+    trs_salary_group = salary_group,
+    
+    # From TEA
+    tea_certification = tea_certification,
+    tea_school_district = tea_school_district,
+    tea_hire_date = tea_hire_date
+  ) %>%
+  arrange(desc(match_score))
+
+cat("\n## FINAL DATASET\n")
+cat("Successfully linked", nrow(export_dataset), "record pairs\n")
+print(head(export_dataset, 10))
+
+# ============================================================================
+# PART 10: TROUBLESHOOTING GUIDE
+# ============================================================================
+
+troubleshooting_guide <- function() {
+  
+  guide <- list(
+    
+    problem_1 = list(
+      title = "Too many false matches",
+      symptoms = "Precision is low, many matches seem wrong",
+      solutions = c(
+        "Increase match_score threshold (e.g., 0.95 → 0.97)",
+        "Add additional matching fields (e.g., birth state, county)",
+        "Use stricter similarity metrics (e.g., Levenshtein instead of Jaro-Winkler)",
+        "Manually review uncertain matches in REVIEW category"
+      )
+    ),
+    
+    problem_2 = list(
+      title = "Too many missed matches",
+      symptoms = "Recall is low, many valid matches not found",
+      solutions = c(
+        "Lower match_score threshold (e.g., 0.90 → 0.85)",
+        "Account for common data quality issues (middle initials, suffixes)",
+        "Use phonetic matching (Soundex) for names",
+        "Consider blocking on partial fields (first few letters)",
+        "Investigate false negatives to identify patterns"
+      )
+    ),
+    
+    problem_3 = list(
+      title = "Script runs slowly",
+      symptoms = "Comparison matrix creation takes minutes/hours",
+      solutions = c(
+        "Implement blocking: only compare similar records",
+        "Use parallel processing with stringdistmatrix",
+        "Sample data for initial testing",
+        "Reduce to essential matching fields"
+      )
+    ),
+    
+    problem_4 = list(
+      title = "One-to-many or many-to-many matches",
+      symptoms = "Some records match multiple others",
+      solutions = c(
+        "Filter to keep only highest score match per record",
+        "Increase match threshold",
+        "Review linking rules for correctness",
+        "Check for duplicate records in source data"
+      )
+    ),
+    
+    problem_5 = list(
+      title = "Poor agreement on test cases",
+      symptoms = "Known matches have low similarity scores",
+      solutions = c(
+        "Examine actual names: may require special handling",
+        "Check for data entry errors in test set",
+        "Investigate date discrepancies (different reference dates?)",
+        "Consider name standardization rules (remove suffixes, handle nicknames)",
+        "Review field weights in scoring"
+      )
+    )
+  )
+  
+  return(guide)
+}
+
+# Display troubleshooting guide
+guide <- troubleshooting_guide()
+
+cat("\n")
+cat(strrep("=", 50), "\n", sep = "")
+cat("TROUBLESHOOTING GUIDE\n")
+cat(strrep("=", 50), "\n", sep = "")
+
+for (i in 1:length(guide)) {
+  problem <- guide[[i]]
+  cat("\n[", i, "] ", problem$title, "\n", sep = "")
+  cat("Symptoms: ", problem$symptoms, "\n", sep = "")
+  cat("Solutions:\n")
+  for (j in 1:length(problem$solutions)) {
+    cat("  ", j, ". ", problem$solutions[j], "\n", sep = "")
+  }
+}
+
+cat("\n")
+cat(strrep("=", 50), "\n", sep = "")
+cat("END OF WORKSHOP\n")
+cat(strrep("=", 50), "\n", sep = "")
+
+
+
+# ============================================================================
+# STEP 2A: CORRUPTION RATE RESULTS
+# ============================================================================
+
+# Record links from each deterministic rule and the probabilistic step
+step2a_results <- tibble(
+  corruption_rate = corruption_rate,
+  rule1_links = det_result$summary$Matches[1],
+  rule2_links = det_result$summary$Matches[2],
+  rule3_links = det_result$summary$Matches[3],
+
+  probabilistic_links = sum(
+    probabilistic_matches$classification == "LINK"
+  ),
+
+  precision = quality_assessment$metrics$Value[
+    quality_assessment$metrics$Metric == "Precision"
+  ],
+
+  recall = quality_assessment$metrics$Value[
+    quality_assessment$metrics$Metric == "Recall"
+  ],
+
+  f1 = quality_assessment$metrics$Value[
+    quality_assessment$metrics$Metric == "F1-Score"
+  ]
+)
+
+cat("\n=== STEP 2A: CORRUPTION RATE RESULTS ===\n")
+print(step2a_results, width = Inf)
+
+cat("\nNumber of true matches in the full answer key:\n")
+print(nrow(validation_set))
+
+```
+
+### 2a
+
+Increasing the corruption rate from 10% to 40% reduced recall more than precision or F1. Recall decreased from 99% to 93%, a decline of 6 percentage points, while precision remained at 100% and F1 decreased by approximately 3.12 percentage points. Exact matches under Rule 1 fell from 90 to 60, while matches under Rules 2 and 3 increased as more records required allowance for first-name variations or date-of-birth errors. However, these rules and the probabilistic step did not recover all affected matches: the combined procedure missed seven of the 100 true matches at 40% corruption, compared with one at 10%. Thus, increased corruption reduced the procedure’s ability to identify true matches without introducing false-positive links in these two runs.
+
+### 2b
+
+Removing the first-100-row restriction and using the complete validation set produced no change in precision, recall, or F1 at any tested threshold. This occurred because the complete validation set contains exactly 100 true-match pairs, so the original code already included the entire answer key. In a real evaluation with a larger answer key, this shortcut could omit true matches and incorrectly count valid links outside the selected subset as false positives, distorting the performance estimates.
+
+```{r}
+# ============================================================================
+# STEP 2C: BLOCKING ON THE FIRST LETTER OF STANDARDIZED LAST NAME
+# ============================================================================
+
+# Add last-name initials to the unmatched record IDs
+blocking_a <- unmatched_a %>%
+  transmute(
+    record_id_a = record_id,
+    last_initial_a = substr(last_name_std, 1, 1)
+  )
+
+blocking_b <- unmatched_b %>%
+  transmute(
+    record_id_b = record_id,
+    last_initial_b = substr(last_name_std, 1, 1)
+  )
+
+# Keep only candidate pairs with the same last-name initial
+blocked_comparisons <- all_comparisons %>%
+  left_join(blocking_a, by = "record_id_a") %>%
+  left_join(blocking_b, by = "record_id_b") %>%
+  filter(last_initial_a == last_initial_b)
+
+# Count candidate pairs before and after blocking
+candidate_comparison <- tibble(
+  method = c("Without blocking", "With blocking"),
+  candidate_pairs = c(
+    nrow(all_comparisons),
+    nrow(blocked_comparisons)
+  )
+)
+
+cat("\n=== STEP 2C: CANDIDATE PAIRS ===\n")
+print(candidate_comparison)
+
+cat("\nNumber of candidate pairs removed:\n")
+print(nrow(all_comparisons) - nrow(blocked_comparisons))
+
+
+
+# Put the complete answer key in the comparison-table format
+true_pairs <- validation_set %>%
+  filter(is_match == TRUE) %>%
+  transmute(
+    record_id_a = trs_record_id,
+    record_id_b = tea_record_id
+  )
+
+# True matches available before blocking
+true_pairs_before <- true_pairs %>%
+  semi_join(
+    all_comparisons,
+    by = c("record_id_a", "record_id_b")
+  )
+
+# True matches still available after blocking
+true_pairs_after <- true_pairs_before %>%
+  semi_join(
+    blocked_comparisons,
+    by = c("record_id_a", "record_id_b")
+  )
+
+# True matches made unreachable specifically by blocking
+true_pairs_removed <- true_pairs_before %>%
+  anti_join(
+    true_pairs_after,
+    by = c("record_id_a", "record_id_b")
+  )
+
+blocking_support <- tibble(
+  true_pairs_before = nrow(true_pairs_before),
+  true_pairs_after = nrow(true_pairs_after),
+  true_pairs_removed = nrow(true_pairs_removed)
+)
+
+cat("\n=== STEP 2C: TRUE MATCHES AFFECTED BY BLOCKING ===\n")
+print(blocking_support, width = Inf)
+
+# Inspect the standardized last names of removed true matches
+removed_pair_details <- true_pairs_removed %>%
+  left_join(
+    unmatched_a %>%
+      transmute(
+        record_id_a = record_id,
+        trs_last_name = last_name_std
+      ),
+    by = "record_id_a"
+  ) %>%
+  left_join(
+    unmatched_b %>%
+      transmute(
+        record_id_b = record_id,
+        tea_last_name = last_name_std
+      ),
+    by = "record_id_b"
+  )
+
+cat("\nTrue matches made unreachable by blocking:\n")
+print(removed_pair_details, width = Inf)
+
+
+# Keep the original deterministic links
+deterministic_pairs <- det_result$matches %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+# Accepted probabilistic links without blocking
+probabilistic_before <- all_comparisons %>%
+  filter(match_score > 0.95) %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+# Accepted probabilistic links with blocking
+probabilistic_after <- blocked_comparisons %>%
+  filter(match_score > 0.95) %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+# Combine deterministic and probabilistic links
+combined_before <- bind_rows(
+  deterministic_pairs,
+  probabilistic_before
+) %>%
+  distinct(trs_record_id, tea_record_id)
+
+combined_after <- bind_rows(
+  deterministic_pairs,
+  probabilistic_after
+) %>%
+  distinct(trs_record_id, tea_record_id)
+
+# Assess both methods against the complete answer key
+quality_before_blocking <- assess_linkage_quality(
+  combined_before,
+  validation_set
+)
+
+quality_after_blocking <- assess_linkage_quality(
+  combined_after,
+  validation_set
+)
+
+# Compare precision, recall, and F1
+blocking_quality <- quality_before_blocking$metrics %>%
+  filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+  select(Metric, Value) %>%
+  inner_join(
+    quality_after_blocking$metrics %>%
+      filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+      select(Metric, Value),
+    by = "Metric",
+    suffix = c("_before", "_after")
+  ) %>%
+  mutate(
+    change_percentage_points = 100 * (Value_after - Value_before)
+  )
+
+cat("\n=== STEP 2C: COMBINED LINKAGE QUALITY ===\n")
+print(blocking_quality, width = Inf)
+
+
+
+print(candidate_comparison)
+print(blocking_support, width = Inf)
+print(removed_pair_details, width = Inf)
+print(blocking_quality, width = Inf)
+
+
+
+```
+
+### 2c
+
+Blocking on the first letter of standardized last names reduced the number of candidate pairs from 167,281 to 19,055, a reduction of approximately 88.61%. Combined recall remained at 93%, with precision unchanged at 100% and F1 unchanged at approximately 0.964. However, blocking removed three of the nine true matches available to the probabilistic step because their last-name initials had been corrupted. Recall did not decline at the current automatic-link threshold because these three pairs were already missed without blocking. Thus, the rule substantially reduced the candidate set but prevented these true matches from being recovered even if the threshold were lowered.
+
+```{r}
+# ============================================================================
+# STEP 2D: ESTIMATE FIELD WEIGHTS FROM THE DATA
+# ============================================================================
+
+# Prepare standardized fields from both source files
+weight_data_a <- trs_clean %>%
+  select(record_id, last_name_std, first_name_std, dob_std)
+
+weight_data_b <- tea_clean %>%
+  select(record_id, last_name_std, first_name_std, dob_std)
+
+# Prepare the complete answer key
+weight_truth <- validation_set %>%
+  filter(is_match == TRUE) %>%
+  transmute(
+    record_id_a = trs_record_id,
+    record_id_b = tea_record_id,
+    true_match = TRUE
+  )
+
+# Compare all source-file pairs and identify exact field agreement
+weight_comparisons <- weight_data_a %>%
+  cross_join(weight_data_b, suffix = c("_a", "_b")) %>%
+  left_join(
+    weight_truth,
+    by = c("record_id_a", "record_id_b")
+  ) %>%
+  mutate(
+    true_match = replace_na(true_match, FALSE),
+    last_name_agree = last_name_std_a == last_name_std_b,
+    first_name_agree = first_name_std_a == first_name_std_b,
+    dob_agree = dob_std_a == dob_std_b
+  ) %>%
+  select(
+    record_id_a, record_id_b, true_match,
+    last_name_agree, first_name_agree, dob_agree
+  )
+
+# Estimate agreement rates among matches and nonmatches
+# Add-one smoothing prevents zero probabilities
+estimated_weights <- weight_comparisons %>%
+  pivot_longer(
+    cols = c(last_name_agree, first_name_agree, dob_agree),
+    names_to = "field",
+    values_to = "agreement"
+  ) %>%
+  group_by(field) %>%
+  summarise(
+    match_pairs = sum(true_match),
+    nonmatch_pairs = sum(!true_match),
+    match_agreements = sum(agreement & true_match),
+    nonmatch_agreements = sum(agreement & !true_match),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    m = (match_agreements + 1) / (match_pairs + 2),
+    u = (nonmatch_agreements + 1) / (nonmatch_pairs + 2),
+    raw_weight = log(m / u)
+  )
+
+# Positive weights are needed for this weighted-average adaptation
+stopifnot(all(estimated_weights$raw_weight > 0))
+
+# Normalize weights to sum to one
+estimated_weights <- estimated_weights %>%
+  mutate(
+    weight = raw_weight / sum(raw_weight)
+  )
+
+cat("\n=== STEP 2D: ESTIMATED FIELD WEIGHTS ===\n")
+print(
+  estimated_weights %>%
+    select(field, m, u, raw_weight, weight),
+  width = Inf
+)
+
+
+# Extract the estimated weights
+weight_last_name <- estimated_weights$weight[
+  estimated_weights$field == "last_name_agree"
+]
+
+weight_first_name <- estimated_weights$weight[
+  estimated_weights$field == "first_name_agree"
+]
+
+weight_dob <- estimated_weights$weight[
+  estimated_weights$field == "dob_agree"
+]
+
+# Replace the fixed weights in the workshop's similarity score
+weighted_comparisons <- all_comparisons %>%
+  mutate(
+    match_score = (
+      last_name_sim * weight_last_name +
+      first_name_sim * weight_first_name +
+      dob_sim * weight_dob
+    )
+  )
+
+# Accept probabilistic links using the original automatic-link threshold
+weighted_probabilistic <- weighted_comparisons %>%
+  filter(match_score > 0.95) %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+# Keep the deterministic links unchanged
+deterministic_pairs_2d <- det_result$matches %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+# Combine deterministic links with the newly weighted links
+weighted_matches <- bind_rows(
+  deterministic_pairs_2d,
+  weighted_probabilistic
+) %>%
+  distinct(trs_record_id, tea_record_id)
+
+weighted_quality <- assess_linkage_quality(
+  weighted_matches,
+  validation_set
+)
+
+
+# Recreate the original unblocked links for a consistent comparison
+original_probabilistic <- all_comparisons %>%
+  filter(match_score > 0.95) %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  )
+
+original_matches <- bind_rows(
+  deterministic_pairs_2d,
+  original_probabilistic
+) %>%
+  distinct(trs_record_id, tea_record_id)
+
+original_quality <- assess_linkage_quality(
+  original_matches,
+  validation_set
+)
+
+# Compare combined linkage quality
+weight_quality_comparison <- original_quality$metrics %>%
+  filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+  select(Metric, Value) %>%
+  inner_join(
+    weighted_quality$metrics %>%
+      filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+      select(Metric, Value),
+    by = "Metric",
+    suffix = c("_original", "_estimated")
+  ) %>%
+  mutate(
+    change_percentage_points = 100 * (Value_estimated - Value_original)
+  )
+
+# Compare the number of accepted links
+weight_link_counts <- tibble(
+  method = c("Original weights", "Estimated weights"),
+  probabilistic_links = c(
+    nrow(original_probabilistic),
+    nrow(weighted_probabilistic)
+  ),
+  combined_links = c(
+    nrow(original_matches),
+    nrow(weighted_matches)
+  )
+)
+
+cat("\n=== STEP 2D: LINK COUNTS ===\n")
+print(weight_link_counts)
+
+cat("\n=== STEP 2D: COMBINED LINKAGE QUALITY ===\n")
+print(weight_quality_comparison, width = Inf)
+
+
+print(
+  estimated_weights %>%
+    select(field, m, u, raw_weight, weight),
+  width = Inf
+)
+
+print(weight_link_counts)
+print(weight_quality_comparison, width = Inf)
+
+
+```
+
+### 2d
+
+I replaced the original weights with data-derived weights calculated from the smoothed exact-agreement rates among true matches and nonmatches. Normalizing log(m/u) produced weights of approximately 0.177 for last name, 0.177 for first name, and 0.646 for date of birth. Date of birth received the greatest weight because agreement was much rarer among nonmatches than agreement on names. Using the same unblocked candidate pairs and automatic-link threshold above 0.95, the probabilistic step recovered nine true matches rather than two, increasing the combined number of correct links from 93 to 100. Combined precision remained at 100%, recall increased from 93% to 100%, and F1 increased from approximately 0.964 to 1.000. These are in-sample results because the same simulated answer key was used to estimate the weights and evaluate performance.
+
+```{r}
+# ============================================================================
+# STEP 3A: CALIBRATE THE AUTOMATIC-LINK THRESHOLD
+# ============================================================================
+
+calibrate_thresholds <- function(comparisons, deterministic_matches,
+                                 validation_set) {
+
+  log_info("Calibrating thresholds against the complete answer key...")
+
+  thresholds <- round(seq(0.70, 0.99, by = 0.01), 2)
+
+  results <- tibble()
+
+  for (threshold in thresholds) {
+
+    # Use the workshop's strict greater-than automatic-link rule
+    probabilistic_pairs <- comparisons %>%
+      filter(match_score > threshold) %>%
+      transmute(
+        trs_record_id = record_id_a,
+        tea_record_id = record_id_b
+      )
+
+    # Include deterministic links at every threshold
+    combined_pairs <- bind_rows(
+      deterministic_matches,
+      probabilistic_pairs
+    ) %>%
+      distinct(trs_record_id, tea_record_id)
+
+    assessment <- assess_linkage_quality(
+      combined_pairs,
+      validation_set
+    )
+
+    results <- bind_rows(
+      results,
+      tibble(
+        threshold = threshold,
+        probabilistic_links = nrow(probabilistic_pairs),
+        combined_links = nrow(combined_pairs),
+
+        precision = assessment$metrics$Value[
+          assessment$metrics$Metric == "Precision"
+        ],
+
+        recall = assessment$metrics$Value[
+          assessment$metrics$Metric == "Recall"
+        ],
+
+        f1 = assessment$metrics$Value[
+          assessment$metrics$Metric == "F1-Score"
+        ]
+      )
+    )
+  }
+
+  return(results)
+}
+
+# Use the estimated weights from Step 2D
+calibration_results <- calibrate_thresholds(
+  weighted_comparisons,
+  deterministic_pairs_2d,
+  validation_set
+)
+
+cat("\n=== STEP 3A: THRESHOLD CALIBRATION ===\n")
+print(calibration_results, n = Inf, width = Inf)
+
+
+
+# Provisional threshold supported by Step 2D
+chosen_threshold <- 0.95
+
+# Plot combined precision, recall, and F1
+plot_calibration <- calibration_results %>%
+  select(threshold, precision, recall, f1) %>%
+  pivot_longer(
+    -threshold,
+    names_to = "metric",
+    values_to = "value"
+  ) %>%
+  ggplot(
+    aes(
+      x = threshold,
+      y = value,
+      color = metric,
+      linetype = metric
+    )
+  ) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  geom_vline(
+    xintercept = chosen_threshold,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  scale_x_continuous(
+    breaks = c(0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 0.99)
+  ) +
+  coord_cartesian(ylim = c(0, 1)) +
+  labs(
+    title = "Combined Linkage Quality vs. Threshold",
+    subtitle = "Estimated weights; no blocking; 40% corruption",
+    x = "Automatic-Link Threshold",
+    y = "Performance Metric",
+    color = "Metric",
+    linetype = "Metric",
+    caption = "Dashed line: 0.95; automatic links require a score above the threshold."
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    legend.position = "bottom",
+    text = element_text(family = "sans")
+  )
+
+print(plot_calibration)
+
+cat("\n=== RESULTS AT THE PROVISIONAL THRESHOLD ===\n")
+print(
+  calibration_results %>%
+    filter(threshold == chosen_threshold),
+  width = Inf
+)
+
+
+# ============================================================================
+# STEP 3C: EVALUATE THE REVIEW BAND
+# ============================================================================
+
+review_lower <- 0.85
+
+# Prepare the complete answer key
+review_truth <- validation_set %>%
+  filter(is_match == TRUE) %>%
+  transmute(
+    record_id_a = trs_record_id,
+    record_id_b = tea_record_id,
+    true_match = TRUE
+  )
+
+# Identify and assess pairs in the proposed REVIEW band
+review_pairs <- weighted_comparisons %>%
+  filter(
+    match_score >= review_lower,
+    match_score <= chosen_threshold
+  ) %>%
+  left_join(
+    review_truth,
+    by = c("record_id_a", "record_id_b")
+  ) %>%
+  mutate(
+    true_match = replace_na(true_match, FALSE)
+  ) %>%
+  arrange(desc(match_score))
+
+review_summary <- review_pairs %>%
+  summarise(
+    review_pairs = n(),
+    true_matches = sum(true_match),
+    false_matches = sum(!true_match)
+  ) %>%
+  mutate(
+    share_correct = if_else(
+      review_pairs > 0,
+      true_matches / review_pairs,
+      NA_real_
+    ),
+    percent_correct = 100 * share_correct
+  )
+
+cat("\n=== STEP 3C: REVIEW BAND QUALITY ===\n")
+print(review_summary, width = Inf)
+
+cat("\n=== PAIRS IN THE REVIEW BAND ===\n")
+print(
+  review_pairs %>%
+    select(
+      record_id_a, record_id_b,
+      last_name_sim, first_name_sim, dob_sim,
+      match_score, true_match
+    ),
+  n = 20,
+  width = Inf
+)
+
+
+
+
+print(calibration_results, n = Inf, width = Inf)
+print(review_summary, width = Inf)
+print(plot_calibration)
+```
+
+### 3a. Threshold Curve
+
+I evaluated thresholds from 0.70 to 0.99 using the complete answer key, estimated weights, and unblocked candidate pairs. Combined precision increased from approximately 73.5% at 0.70 to 100% at 0.91, while recall remained at 100% through 0.97. All tested thresholds between 0.91 and 0.97 produced precision, recall, and F1 of 1.000. Raising the threshold to 0.98 reduced recall to 93%, and raising it to 0.99 reduced recall to 91%. The figure marks the selected threshold of 0.95.
+
+### 3b.  Threshold choice and justification
+
+I selected an automatic-link threshold above 0.95 and prioritized recall while requiring high precision because the linked file is intended to estimate how many people appear in both TRS and TEA. False negatives would underestimate this overlap, while false positives would overestimate it. At the selected threshold, the deterministic rules identified 91 true matches and the probabilistic step identified the remaining nine, with no false positives. The threshold lies within the observed range of equally successful choices, rather than representing a uniquely optimal cutoff. These results are specific to this simulation and are evaluated using the same answer key used to estimate the weights.
+
+### 3c. Review Band
+
+I retained the workshop’s 0.85–0.95 band for manual review as a precaution against missing plausible matches while keeping them outside automatic acceptance. This band contained six pairs, none of which were true matches, giving a correct-match share of 0%. Accepting all six would introduce false links and overestimate the overlap by six without recovering any additional people. A reviewer would therefore be correct to reject these pairs according to the answer key, although an actual reviewer would need supporting evidence to make that decision. The band provided no additional true matches in this simulation, so these results do not establish that it is a useful or optimal review range.
+
+```{r}
+# ============================================================================
+# STEP 4A: DIAGNOSE ERRORS AT THE CHOSEN THRESHOLD
+# ============================================================================
+
+# Prepare the complete answer key
+final_truth <- validation_set %>%
+  filter(is_match == TRUE) %>%
+  select(trs_record_id, tea_record_id) %>%
+  distinct()
+
+# Keep deterministic links
+final_deterministic <- det_result$matches %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  ) %>%
+  distinct()
+
+# Accept probabilistic links at the chosen threshold
+final_probabilistic <- weighted_comparisons %>%
+  filter(match_score > chosen_threshold) %>%
+  transmute(
+    trs_record_id = record_id_a,
+    tea_record_id = record_id_b
+  ) %>%
+  distinct()
+
+# Combine accepted links
+final_matches <- bind_rows(
+  final_deterministic,
+  final_probabilistic
+) %>%
+  distinct()
+
+# Check that each record appears in at most one accepted link
+duplicate_trs <- final_matches %>%
+  count(trs_record_id) %>%
+  filter(n > 1)
+
+duplicate_tea <- final_matches %>%
+  count(tea_record_id) %>%
+  filter(n > 1)
+
+stopifnot(
+  nrow(duplicate_trs) == 0,
+  nrow(duplicate_tea) == 0
+)
+
+# Identify incorrect links
+final_false_positives <- final_matches %>%
+  anti_join(
+    final_truth,
+    by = c("trs_record_id", "tea_record_id")
+  )
+
+# Identify missed true matches
+final_false_negatives <- final_truth %>%
+  anti_join(
+    final_matches,
+    by = c("trs_record_id", "tea_record_id")
+  )
+
+error_summary <- tibble(
+  error_type = c("False positives", "False negatives"),
+  count = c(
+    nrow(final_false_positives),
+    nrow(final_false_negatives)
+  )
+)
+
+cat("\n=== STEP 4A: ERRORS AT THE CHOSEN THRESHOLD ===\n")
+print(error_summary)
+
+cat("\nFalse-positive pairs, up to 10:\n")
+print(head(final_false_positives, 10))
+
+cat("\nFalse-negative pairs, up to 10:\n")
+print(head(final_false_negatives, 10))
+
+
+# ============================================================================
+# STEP 4B: CONFUSION MATRIX AND DOWNSTREAM COUNT ERROR
+# ============================================================================
+
+tp <- nrow(
+  final_matches %>%
+    semi_join(
+      final_truth,
+      by = c("trs_record_id", "tea_record_id")
+    )
+)
+
+fp <- nrow(final_false_positives)
+fn <- nrow(final_false_negatives)
+
+# Include every possible pair in the true-negative calculation
+total_pairs <- nrow(trs_clean) * nrow(tea_clean)
+tn <- total_pairs - tp - fp - fn
+
+final_confusion_matrix <- tibble(
+  outcome = c(
+    "True positives",
+    "False positives",
+    "False negatives",
+    "True negatives"
+  ),
+  count = c(tp, fp, fn, tn)
+)
+
+# Each accepted pair represents one person after the uniqueness checks
+downstream_effects <- tibble(
+  true_overlap = nrow(final_truth),
+  estimated_overlap = nrow(final_matches),
+  upward_error_from_fp = fp,
+  downward_error_from_fn = fn,
+  net_count_error = fp - fn
+)
+
+cat("\n=== STEP 4B: FULL CONFUSION MATRIX ===\n")
+print(final_confusion_matrix)
+
+cat("\n=== STEP 4B: EFFECT ON THE OVERLAP COUNT ===\n")
+print(downstream_effects, width = Inf)
+
+# ============================================================================
+# STEP 4C: DETERMINISTIC-ONLY VERSUS COMBINED LINKAGE
+# ============================================================================
+
+deterministic_quality <- assess_linkage_quality(
+  final_deterministic,
+  validation_set
+)
+
+final_quality <- assess_linkage_quality(
+  final_matches,
+  validation_set
+)
+
+# Compare precision, recall, and F1
+method_comparison <- bind_rows(
+  deterministic_quality$metrics %>%
+    filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+    select(Metric, Value) %>%
+    mutate(method = "Deterministic only"),
+
+  final_quality$metrics %>%
+    filter(Metric %in% c("Precision", "Recall", "F1-Score")) %>%
+    select(Metric, Value) %>%
+    mutate(method = "Combined")
+) %>%
+  pivot_wider(
+    names_from = Metric,
+    values_from = Value
+  ) %>%
+  select(method, everything())
+
+# Identify links added beyond the deterministic rules
+added_pairs <- final_matches %>%
+  anti_join(
+    final_deterministic,
+    by = c("trs_record_id", "tea_record_id")
+  )
+
+added_true_pairs <- added_pairs %>%
+  semi_join(
+    final_truth,
+    by = c("trs_record_id", "tea_record_id")
+  )
+
+added_false_pairs <- added_pairs %>%
+  anti_join(
+    final_truth,
+    by = c("trs_record_id", "tea_record_id")
+  )
+
+probabilistic_contribution <- tibble(
+  additional_links = nrow(added_pairs),
+  additional_true_matches = nrow(added_true_pairs),
+  additional_false_matches = nrow(added_false_pairs)
+)
+
+cat("\n=== STEP 4C: METHOD COMPARISON ===\n")
+print(method_comparison, width = Inf)
+
+cat("\n=== STEP 4C: PROBABILISTIC CONTRIBUTION ===\n")
+print(probabilistic_contribution)
+
+
+print(error_summary)
+print(final_confusion_matrix)
+print(downstream_effects, width = Inf)
+print(method_comparison, width = Inf)
+print(probabilistic_contribution)
+```
+
+### 4a. Diagnostic Errors
+
+### At the chosen automatic-link threshold above 0.95, the combined procedure using estimated weights and no blocking identified all 100 true matches without producing any false positives or false negatives. Consequently, there were no error cases to list, and field similarities, match scores, and responsible fields could not be reported for ten examples of each error type. The number of observed linkage errors attributable to typos, abbreviations, date corruption, or unrelated people with similar names was therefore zero in each category; this does not mean that the source records contained no corruption. These findings apply to this simulation, where the same answer key was used to estimate the weights and evaluate performance, and do not establish error-free linkage on new data.
+
+### 4b. Downstream Effects
+
+### The combined procedure estimated that 100 people appeared in both TRS and TEA, matching the true overlap of 100 people in the answer key. The confusion matrix contained 100 true positives, zero false positives, zero false negatives, and 249,900 true negatives. False positives would inflate the estimated overlap, while false negatives would reduce it; here, both contributions were zero, giving a net count error of FP − FN = 0. Therefore, the linked file neither overestimated nor underestimated the overlap in this simulation, although this does not establish that the method would be unbiased on new data.
+
+### 4c. Comparison with deterministic-only linkage
+
+### The deterministic rules alone identified 91 true matches without introducing false matches, producing precision of 100%, recall of 91%, and F1 of approximately 0.953. Adding the probabilistic step with estimated weights and an automatic-link threshold above 0.95 recovered nine additional true matches and introduced zero false matches. The combined procedure therefore identified all 100 true matches, increasing recall by nine percentage points and F1 to 1.000 while maintaining precision at 100%. In this simulation, the probabilistic step recovered every true match missed by the deterministic rules.
+
+### 
+
+###  

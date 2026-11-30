@@ -1,0 +1,3 @@
+"service","address","latitude","longitude","status","queried_at","note"
+"census","800 W Campbell Rd, Richardson, TX 75080",32.978326885573,-96.745489886754,"matched","2026-11-10 17:02:28 UTC",""
+"osm","800 W Campbell Rd, Richardson, TX 75080",32.9851409,-96.749788,"matched","2026-11-10 17:02:31 UTC",""
