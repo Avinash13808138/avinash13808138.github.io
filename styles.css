@@ -1,1 +1,6 @@
 /* css styles */
+/* Keep long navigation menus within the screen */
+.navbar .dropdown-menu {
+  max-height: 75vh;
+  overflow-y: auto;
+}
